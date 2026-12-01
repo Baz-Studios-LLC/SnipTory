@@ -13,6 +13,8 @@ and retest the final revision before delivery.
 - Optimized Rust frontend and native Swift helper compile successfully.
 - An 11 MiB v018 ZIP and full update package were generated with Velopack 1.2.161.
   Extracted ZIP passes `codesign --verify --deep --strict`.
+- History startup bug fixed by deferring initial presentation until AppKit finishes
+  launch. Rebuilt app observed onscreen and empty-History layout visually inspected.
 - Bundled app launched with isolated `--data-dir`; observed alive in its native
   event loop, about 43.5 MiB physical footprint in an idle process sample.
 - ScreenCaptureKit backend saved an actual 3840×2160 full-desktop PNG.
@@ -30,7 +32,7 @@ and retest the final revision before delivery.
 
 ## Still required
 
-- Verify the current Space/full-screen History fix in the running final build.
+- Verify History across Space switches/full-screen apps and in the final package.
 - Exercise actual region drags, Escape/cancel, controls and hotkeys, image and GIF
   clipboard attachment, automatic paste-back, previews, settings, folder changes,
   restart, login launch, and permission refusal/recovery.

@@ -1331,7 +1331,14 @@ pub fn run() -> Result<()> {
     if std::env::args().any(|a| a == "--background") {
         ui.hide()?;
     } else {
-        app.show(false)?;
+        // AppKit can hide accessory windows while finishing application launch.
+        // Present History after the native event loop has completed that phase.
+        let app = app.clone();
+        slint::Timer::single_shot(Duration::from_millis(100), move || {
+            if let Err(error) = app.show(false) {
+                app.status(format!("{error:#}"));
+            }
+        });
     }
     slint::run_event_loop_until_quit()?;
     app.focus_timer.stop();

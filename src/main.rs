@@ -2,6 +2,8 @@
 #[cfg(windows)]
 include!("windows_app.rs");
 #[cfg(target_os = "macos")]
+mod mac_capture;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as native;

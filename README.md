@@ -8,7 +8,7 @@
 
 For the Mac test build, see [macOS setup and testing](docs/MACOS.md). It includes
 screenshots, History, menu bar controls, clipboard integration, configurable
-shortcuts, and update packaging. Native Mac GIF recording is still pending.
+shortcuts, and update packaging. The v018 development port adds native Mac GIF recording and full-desktop capture; see the Mac guide for current validation status.
 
 Install **SnipTory-v017-Setup.exe** once. The app installs for your Windows user, creates a Start menu shortcut, and can be uninstalled through Windows Settings. The blue-and-white app icon appears on the taskbar; the tray glyph is white on transparent.
 

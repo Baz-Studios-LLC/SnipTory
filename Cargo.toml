@@ -1,6 +1,6 @@
 [package]
 name = "sniptory"
-version = "0.0.17"
+version = "0.0.18"
 license = "MIT"
 authors = ["Baz Studios LLC"]
 repository = "https://github.com/Baz-Studios-LLC/SnipTory"
@@ -10,6 +10,7 @@ publish = false
 build = "build.rs"
 
 [dependencies]
+gif = "0.14"
 anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
@@ -18,7 +19,6 @@ serde_json = "1"
 
 [target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-gif = "0.14"
 slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-18", "raw-window-handle-06"] }
 raw-window-handle = "0.6"
 velopack = "=1.2.161"

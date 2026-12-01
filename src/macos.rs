@@ -33,7 +33,9 @@ pub enum Command {
     SavedSettings(Settings, Option<String>),
     SavedCaptureFolder(std::result::Result<Settings, String>),
     Status(String),
-    CaptureFinished,
+    CaptureFinished(Result<Option<String>, String>),
+    RecordingFinished(Result<Option<sniptory::media::RecordedGif>, String>),
+    RecordingStored(Result<String, String>),
     PasteReady(i32),
     Hotkey(u32),
     ReadyToQuit,
@@ -45,6 +47,7 @@ pub enum Action {
     Options,
     Capture,
     Full,
+    Record,
     Folder,
     Restart,
     Quit,
@@ -66,6 +69,7 @@ enum Job {
     Load(usize),
     Capture(bool),
     Paste(PathBuf, i32, bool),
+    SaveGif(sniptory::media::RecordedGif),
     Delete(String),
     Clear,
     Settings(Settings),
@@ -86,6 +90,9 @@ struct App {
     menu_history: MenuItem,
     menu_capture: MenuItem,
     menu_full: MenuItem,
+    menu_record: MenuItem,
+    recording: RefCell<Option<crate::mac_capture::Recording>>,
+    restart_after_recording: Cell<bool>,
     _tray: TrayIcon,
     capture_busy: Cell<bool>,
     exiting: Cell<bool>,
@@ -114,18 +121,18 @@ fn load_gallery(history: &History, limit: usize) -> Result<()> {
     Ok(())
 }
 fn capture(history: &History, root: &Path, full: bool) -> Result<Option<String>> {
+    std::thread::sleep(Duration::from_millis(150));
     let path = root.join(format!(
         "capture-{}.png",
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
     ));
     let result = (|| -> Result<Option<String>> {
-        let mut command = Process::new("/usr/sbin/screencapture");
-        command.args(["-x", "-t", "png"]);
-        if full {
-            command.arg("-m");
+        let mut command = Process::new(crate::mac_capture::helper()?);
+        command.arg(if full {
+            "screenshot-full"
         } else {
-            command.arg("-i");
-        }
+            "screenshot-region"
+        });
         command.arg(&path);
         let output = command
             .output()
@@ -165,10 +172,9 @@ fn copy_capture(path: &Path) -> Result<()> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("gif"))
     {
-        let quoted = serde_json::to_string(&path.to_string_lossy())?;
-        let output = Process::new("/usr/bin/osascript")
-            .arg("-e")
-            .arg(format!("set the clipboard to (POSIX file {quoted})"))
+        let output = Process::new(crate::mac_capture::helper()?)
+            .arg("clipboard-file")
+            .arg(path)
             .output()?;
         ensure!(
             output.status.success(),
@@ -180,24 +186,25 @@ fn copy_capture(path: &Path) -> Result<()> {
         set_image(&image::open(path)?.to_rgba8())
     }
 }
-fn apply_preferences(ui: &HistoryWindow, settings: &Settings) {
-    if let Ok(root) = settings::root() {
-        ui.set_capture_folder(
-            settings
-                .capture_root(&root)
-                .to_string_lossy()
-                .as_ref()
-                .into(),
-        );
-    }
+fn mac_shortcut(value: &str) -> String {
+    value.replace("Alt+", "Option+").replace("Win+", "Cmd+")
+}
+fn apply_preferences(ui: &HistoryWindow, settings: &Settings, root: &Path) {
+    ui.set_capture_folder(
+        settings
+            .capture_root(root)
+            .to_string_lossy()
+            .as_ref()
+            .into(),
+    );
     ui.set_capture_folder_custom(settings.capture_folder.is_some());
     ui.set_launch_at_sign_in(settings.launch_at_sign_in);
     ui.set_automatic_updates(settings.automatic_updates);
     ui.set_paste_on_select(settings.paste_on_select);
-    ui.set_screenshot_hotkey(settings.shortcuts.screenshot.clone().into());
-    ui.set_history_hotkey(settings.shortcuts.history.clone().into());
-    ui.set_full_hotkey(settings.shortcuts.full.clone().into());
-    ui.set_gif_hotkey(settings.shortcuts.gif.clone().into());
+    ui.set_screenshot_hotkey(mac_shortcut(&settings.shortcuts.screenshot).into());
+    ui.set_history_hotkey(mac_shortcut(&settings.shortcuts.history).into());
+    ui.set_full_hotkey(mac_shortcut(&settings.shortcuts.full).into());
+    ui.set_gif_hotkey(mac_shortcut(&settings.shortcuts.gif).into());
 }
 fn bundle_path() -> Result<PathBuf> {
     std::env::current_exe()?
@@ -310,6 +317,13 @@ fn configure_window_chrome(ui: &HistoryWindow) {
         let set_integer: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) =
             std::mem::transmute(objc_msgSend as *const ());
         set_integer(window, sel_registerName(c"setTitleVisibility:".as_ptr()), 1);
+        // A menu-bar history panel must follow the user onto the current Space,
+        // including full-screen apps, instead of reopening invisibly elsewhere.
+        set_integer(
+            window,
+            sel_registerName(c"setCollectionBehavior:".as_ptr()),
+            1 | (1 << 8),
+        );
         let send_object: unsafe extern "C" fn(
             *mut c_void,
             *mut c_void,
@@ -361,6 +375,11 @@ fn restore_window(ui: &HistoryWindow) {
             send(
                 window,
                 sel_registerName(c"deminiaturize:".as_ptr()),
+                std::ptr::null_mut(),
+            );
+            send(
+                window,
+                sel_registerName(c"makeKeyAndOrderFront:".as_ptr()),
                 std::ptr::null_mut(),
             );
         }
@@ -696,7 +715,6 @@ impl App {
         let next = shortcuts
             .bindings()?
             .into_iter()
-            .take(3)
             .map(|b| {
                 b.label
                     .replace("Win+", "Meta+")
@@ -727,12 +745,24 @@ impl App {
     }
     fn update_menu(&self) {
         let settings = self.preferences.lock().unwrap();
-        self.menu_history
-            .set_text(format!("Open history    {}", settings.shortcuts.history));
-        self.menu_capture
-            .set_text(format!("Screenshot    {}", settings.shortcuts.screenshot));
-        self.menu_full
-            .set_text(format!("Full screenshot    {}", settings.shortcuts.full));
+        self.menu_record
+            .set_text(if self.recording.borrow().is_some() {
+                "Stop GIF recording".into()
+            } else {
+                format!("Record GIF    {}", mac_shortcut(&settings.shortcuts.gif))
+            });
+        self.menu_history.set_text(format!(
+            "Open history    {}",
+            mac_shortcut(&settings.shortcuts.history)
+        ));
+        self.menu_capture.set_text(format!(
+            "Screenshot    {}",
+            mac_shortcut(&settings.shortcuts.screenshot)
+        ));
+        self.menu_full.set_text(format!(
+            "Full screenshot    {}",
+            mac_shortcut(&settings.shortcuts.full)
+        ));
     }
     fn handle(self: &Rc<Self>, command: Command) -> Result<()> {
         match command {
@@ -743,10 +773,31 @@ impl App {
                 match action {
                     Action::History => self.show(false)?,
                     Action::Options => self.show(true)?,
+                    Action::Record => {
+                        if let Some(recording) = self.recording.borrow().as_ref() {
+                            recording.stop();
+                            self.status("Finishing GIF…");
+                            return Ok(());
+                        }
+                        if self.capture_busy.get() {
+                            return Ok(());
+                        }
+                        let folder = self.preferences.lock().unwrap().capture_root(&self.root);
+                        settings::prepare_capture_folder(&folder, true)?;
+                        self.hide();
+                        let recording = crate::mac_capture::start(folder, |result| {
+                            Bridge.send(Command::RecordingFinished(result));
+                        })?;
+                        *self.recording.borrow_mut() = Some(recording);
+                        self.capture_busy.set(true);
+                        self.update_menu();
+                        self.status("Select a GIF region · Escape to cancel");
+                    }
                     Action::Capture | Action::Full => {
                         if self.capture_busy.replace(true) {
                             return Ok(());
                         }
+                        self.hide();
                         self.status("Select a region · Escape to cancel");
                         self.jobs
                             .send(Job::Capture(matches!(action, Action::Full)))?;
@@ -760,6 +811,14 @@ impl App {
                         Process::new("/usr/bin/open").arg(folder).spawn()?;
                     }
                     Action::Quit | Action::Restart => {
+                        if let Some(recording) = self.recording.borrow().as_ref() {
+                            self.restart_after_recording
+                                .set(matches!(action, Action::Restart));
+                            self.exiting.set(true);
+                            recording.stop();
+                            self.status("Finishing GIF before exiting…");
+                            return Ok(());
+                        }
                         if self.capture_busy.get() {
                             self.status("Finish or cancel the current capture first");
                             return Ok(());
@@ -777,7 +836,12 @@ impl App {
                 let index = self.keys.borrow().iter().position(|key| key.id() == id);
                 if let Some(index) = index {
                     self.handle(Command::Action(
-                        [Action::Capture, Action::History, Action::Full][index],
+                        [
+                            Action::Capture,
+                            Action::History,
+                            Action::Full,
+                            Action::Record,
+                        ][index],
                     ))?;
                 }
             }
@@ -824,16 +888,68 @@ impl App {
                 }
             }
             Command::Status(message) => self.status(message),
-            Command::CaptureFinished => {
+            Command::RecordingFinished(result) => {
+                self.recording.borrow_mut().take();
                 self.capture_busy.set(false);
-                self.status("Ready");
+                self.update_menu();
+                match result {
+                    Ok(Some(gif)) => {
+                        self.capture_busy.set(true);
+                        self.jobs.send(Job::SaveGif(gif))?;
+                        return Ok(());
+                    }
+                    Ok(None) => self.status("Recording cancelled"),
+                    Err(error) => {
+                        self.status(error);
+                        self.exiting.set(false);
+                        self.show(false)?;
+                    }
+                }
+                if self.exiting.get() {
+                    self.jobs.send(if self.restart_after_recording.get() {
+                        Job::Restart
+                    } else {
+                        Job::Quit
+                    })?;
+                }
+            }
+            Command::RecordingStored(result) => {
+                self.capture_busy.set(false);
+                match result {
+                    Ok(message) => {
+                        self.status(message);
+                        if self.exiting.get() {
+                            self.jobs.send(if self.restart_after_recording.get() {
+                                Job::Restart
+                            } else {
+                                Job::Quit
+                            })?;
+                        }
+                    }
+                    Err(error) => {
+                        self.exiting.set(false);
+                        self.show(false)?;
+                        self.status(error);
+                    }
+                }
+            }
+            Command::CaptureFinished(result) => {
+                self.capture_busy.set(false);
+                match result {
+                    Ok(Some(message)) => self.status(message),
+                    Ok(None) => self.status("Capture cancelled"),
+                    Err(error) => {
+                        self.show(false)?;
+                        self.status(error);
+                    }
+                }
             }
             Command::SavedCaptureFolder(result) => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_folder_busy(false);
                     match result {
                         Ok(settings) => {
-                            apply_preferences(&ui, &settings);
+                            apply_preferences(&ui, &settings, &self.root);
                             ui.set_folder_detail(
                                 "Save location updated. Existing captures stay where they are."
                                     .into(),
@@ -849,7 +965,7 @@ impl App {
                 }
                 self.update_menu();
                 if let Some(ui) = self.ui.upgrade() {
-                    apply_preferences(&ui, &settings);
+                    apply_preferences(&ui, &settings, &self.root);
                     ui.set_shortcuts_busy(false);
                     ui.set_shortcut_detail(
                         error.unwrap_or_else(|| "Preferences saved".into()).into(),
@@ -880,10 +996,11 @@ impl App {
                 Process::new("/bin/sh")
                     .args([
                         "-c",
-                        "sleep 1; exec /usr/bin/open -n \"$1\"",
+                        "sleep 1; app=$1; shift; exec /usr/bin/open -n \"$app\" --args \"$@\"",
                         "sniptory-restart",
                     ])
                     .arg(bundle)
+                    .args(std::env::args_os().skip(1))
                     .spawn()?;
                 self.hide();
                 slint::quit_event_loop()?;
@@ -923,7 +1040,21 @@ impl App {
 }
 
 pub fn run() -> Result<()> {
-    let root = settings::root()?;
+    // Explicit isolated data path for native validation; never use the user's
+    // existing capture library for deletion, migration or update smoke tests.
+    let mut args = std::env::args_os().skip(1);
+    let mut data_override = None;
+    while let Some(arg) = args.next() {
+        if arg == "--data-dir" {
+            let path = PathBuf::from(args.next().context("--data-dir needs an absolute path")?);
+            ensure!(path.is_absolute(), "--data-dir needs an absolute path");
+            data_override = Some(path);
+        }
+    }
+    let root = match data_override {
+        Some(path) => path,
+        None => settings::root()?,
+    };
     fs::create_dir_all(&root)?;
     let instance = fs::OpenOptions::new()
         .create(true)
@@ -954,9 +1085,10 @@ pub fn run() -> Result<()> {
     ui.set_ui_font_family(".AppleSystemUIFont".into());
     ui.set_native_title_drag(true);
     ui.set_native_window_controls(true);
-    ui.set_gif_recording_supported(false);
+    ui.set_startup_detail("Ready in the menu bar when you sign in".into());
+    ui.set_gif_recording_supported(true);
     ui.set_shortcut_help("Type a combination, e.g. Cmd+Shift+S.\nUse Control, Option or Command with a letter, number or F1–F24.".into());
-    apply_preferences(&ui, &preferences.lock().unwrap());
+    apply_preferences(&ui, &preferences.lock().unwrap(), &root);
     let (jobs, rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let worker_root = root.clone();
@@ -980,11 +1112,34 @@ pub fn run() -> Result<()> {
                         Job::Load(limit) => load_gallery(&history, limit)?,
                         Job::Capture(full) => {
                             let result = capture(&history, &worker_root, full);
-                            Bridge.send(Command::CaptureFinished);
-                            if let Some(message) = result? {
-                                Bridge.send(Command::Status(message));
+                            let saved = matches!(&result, Ok(Some(_)));
+                            Bridge.send(Command::CaptureFinished(
+                                result.map_err(|e| format!("{e:#}")),
+                            ));
+                            if saved {
                                 load_gallery(&history, 60)?;
                             }
+                        }
+                        Job::SaveGif(recording) => {
+                            let result = (|| -> Result<String> {
+                                history.save_gif(&recording).with_context(|| {
+                                    format!(
+                                        "GIF is saved at {}, but could not be added to History",
+                                        recording.path.display()
+                                    )
+                                })?;
+                                let copied = copy_capture(&recording.path);
+                                load_gallery(&history, 60)?;
+                                Ok(match copied {
+                                    Ok(()) => "GIF saved and copied to clipboard".into(),
+                                    Err(error) => {
+                                        format!("GIF saved; clipboard unavailable: {error}")
+                                    }
+                                })
+                            })();
+                            Bridge.send(Command::RecordingStored(
+                                result.map_err(|e| format!("{e:#}")),
+                            ));
                         }
                         Job::Paste(path, target, paste) => {
                             copy_capture(&path)?;
@@ -1021,15 +1176,23 @@ pub fn run() -> Result<()> {
                         }
                         Job::Settings(settings) => {
                             let old = settings::load(&worker_root);
-                            match startup(settings.launch_at_sign_in)
-                                .and_then(|_| settings::save(&worker_root, &settings))
+                            let startup_changed =
+                                old.launch_at_sign_in != settings.launch_at_sign_in;
+                            match (if startup_changed {
+                                startup(settings.launch_at_sign_in)
+                            } else {
+                                Ok(())
+                            })
+                            .and_then(|_| settings::save(&worker_root, &settings))
                             {
                                 Ok(()) => {
                                     *worker_prefs.lock().unwrap() = settings.clone();
                                     Bridge.send(Command::SavedSettings(settings, None));
                                 }
                                 Err(error) => {
-                                    let _ = startup(old.launch_at_sign_in);
+                                    if startup_changed {
+                                        let _ = startup(old.launch_at_sign_in);
+                                    }
                                     *worker_prefs.lock().unwrap() = old.clone();
                                     Bridge.send(Command::SavedSettings(
                                         old,
@@ -1087,12 +1250,14 @@ pub fn run() -> Result<()> {
     let menu_history = MenuItem::with_id("history", "Open history", true, None);
     let menu_capture = MenuItem::with_id("capture", "Screenshot", true, None);
     let menu_full = MenuItem::with_id("full", "Full screenshot", true, None);
+    let menu_record = MenuItem::with_id("record", "Record GIF", true, None);
     let options = MenuItem::with_id("options", "Options", true, None);
     let quit = MenuItem::with_id("quit", "Quit SnipTory", true, None);
     menu.append_items(&[
         &menu_history,
         &menu_capture,
         &menu_full,
+        &menu_record,
         &options,
         &PredefinedMenuItem::separator(),
         &quit,
@@ -1115,6 +1280,9 @@ pub fn run() -> Result<()> {
         menu_history,
         menu_capture,
         menu_full,
+        menu_record,
+        recording: RefCell::new(None),
+        restart_after_recording: Cell::new(false),
         _tray: tray,
         capture_busy: Cell::new(false),
         exiting: Cell::new(false),
@@ -1151,6 +1319,7 @@ pub fn run() -> Result<()> {
             "history" => Action::History,
             "capture" => Action::Capture,
             "full" => Action::Full,
+            "record" => Action::Record,
             "options" => Action::Options,
             "quit" => Action::Quit,
             _ => return,

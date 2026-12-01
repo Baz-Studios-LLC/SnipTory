@@ -1,16 +1,50 @@
 # SnipTory
 
-**Capture. Recall. Paste.** A visual memory utility from Baz Studios. Windows is established; the first macOS test build is available for Apple Silicon and Intel. Built with Rust 2024, Slint, native desktop integration, and SQLite. Screenshots and clipboard contents remain local.
+<img src="assets/sniptory.png" alt="SnipTory app icon" width="96">
 
-[Download the installer](https://github.com/Baz-Studios-LLC/SnipTory/releases/latest) · [MIT license](LICENSE)
+**Capture. Recall. Paste.** A local screenshot history and clipboard utility for Windows, macOS, and Linux, built by Baz Studios.
 
-## Install and update
+Capture a screenshot, find it again in a visual history, and copy it into your next conversation or document. SnipTory keeps screenshots and clipboard contents on your computer. Built with Rust and Slint; source code is MIT licensed.
 
-For the Mac test build, see [macOS setup and testing](docs/MACOS.md). It includes
-screenshots, History, menu bar controls, clipboard integration, configurable
-shortcuts, and update packaging. Native Mac GIF recording is still pending.
+## What it does
 
-Install **SnipTory-v017-Setup.exe** once. The app installs for your Windows user, creates a Start menu shortcut, and can be uninstalled through Windows Settings. The blue-and-white app icon appears on the taskbar; the tray glyph is white on transparent.
+- **Capture screenshots** with keyboard shortcuts and region selection.
+- **Find past captures** in a persistent visual gallery with thumbnail previews.
+- **Copy and paste again** from History; automatic paste-back is available on Windows and permission-dependent on macOS. Linux uses manual paste.
+- **Keep captures organized** with a configurable save folder, original-image viewing, and deletion controls.
+- **Record GIFs on Windows.** New GIF recording is not yet available on macOS or Linux.
+
+## Download and install
+
+**[Get the latest release →](https://github.com/Baz-Studios-LLC/SnipTory/releases/latest)**
+
+Open the release's **Assets** section and choose the file for your computer:
+
+| Platform | Download | Setup and status |
+| --- | --- | --- |
+| Windows | `SnipTory-v017-Setup.exe` | Established Windows build. Run the installer. |
+| macOS — Apple Silicon (M-series) | `SnipTory-v017-macos-arm64.zip` | Test build. Extract and move SnipTory.app to Applications. [Mac setup and permissions](docs/MACOS.md). |
+| macOS — Intel | `SnipTory-v017-macos-x64.zip` | Test build. [Mac setup and permissions](docs/MACOS.md). |
+| Linux — x86-64 | `SnipTory-v017-linux-x64.AppImage` | First Linux build, targeting Bazzite GNOME / Wayland. [Linux setup and limitations](docs/LINUX.md). |
+
+The filenames above are for v017; choose the corresponding files on the latest release page if a newer version is available. The `.nupkg` files are update packages, not the downloads for a first installation.
+
+Mac builds require macOS 13 or later and are ad-hoc signed, not notarized. See the Mac guide for opening the app and granting screenshot and paste permissions. Mac update installation has a reported issue that v017 does not claim to fix. Linux does not yet support automatic paste or GIF recording.
+
+## Quick start
+
+1. Install the build for your platform using the links above.
+2. Capture a region with **Alt+Shift+S** on Windows or **Option+Shift+S** on Mac. Linux shortcuts require desktop approval; see the Linux guide.
+3. Open History with **Alt+Shift+V** on Windows or **Option+Shift+V** on Mac, then select a capture to copy it. Use your destination app's paste shortcut when automatic paste is unavailable.
+4. Open the gear in History for Options, including shortcuts, the save folder, and launch at sign-in.
+
+## Feedback
+
+Built as a personal utility and shared for anyone who finds it useful. If you try it, [open an issue](https://github.com/Baz-Studios-LLC/SnipTory/issues) with your OS, SnipTory version, what you expected, and what happened. Feature ideas and platform-testing feedback are welcome.
+
+## Windows installation and updates
+
+The Windows installer creates a Start menu shortcut and can be uninstalled through Windows Settings. The blue-and-white app icon appears on the taskbar; the tray glyph is white on transparent.
 
 Open **Options** using the gear in History or the matching tray menu. Options include launch at sign-in, automatic update checks, copy-only versus paste-back behavior, opening the capture folder, restarting the app, and checking for updates. History and Options share one always-on-top window.
 

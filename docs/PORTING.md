@@ -17,10 +17,10 @@ portable Rust library, with CI for Linux, Apple Silicon, and Intel Macs. macOS f
   directory for now. No existing data is moved.
 
 Windows-specific dependencies are target-gated. The Windows binary consumes the
-same library that the other hosts test. `src/recording.rs` still contains the
-Windows frame capture and streaming encoder; completed-recording metadata is
-portable in `src/media.rs`. Extract the frame-source/encoder boundary when adding
-the first non-Windows recording backend rather than copying the encoder.
+same library that the other hosts test. `src/recording.rs` supplies Windows frames to the shared streaming encoder in
+`src/gif_stream.rs`. The Mac frame source is a bundled ScreenCaptureKit helper
+(`native/macos/CaptureHelper.swift`) with a validated, bounded pipe transport
+(`src/mac_capture.rs`). Completed-recording metadata stays in `src/media.rs`.
 
 ## First commands on either machine
 

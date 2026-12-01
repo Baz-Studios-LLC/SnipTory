@@ -1,17 +1,12 @@
-//! Stream captures into a GIF with a single queued frame. Recording length never
-//! determines RAM use; slow encoders drop intermediate samples, preserving time.
-use anyhow::{Context, Result, bail};
+//! Windows frame source for the shared bounded GIF encoder.
+use anyhow::{Result, bail};
 use image::RgbaImage;
+use sniptory::gif_stream::{self, Sample};
+pub use sniptory::gif_stream::{Control, RecordedGif};
 use std::{
-    fs,
-    io::{BufWriter, Write},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU8, AtomicU64, Ordering},
-        mpsc,
-    },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::mpsc,
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::*,
@@ -19,218 +14,51 @@ use windows::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
-#[derive(Clone)]
-pub struct Control(Arc<Signals>);
-struct Signals {
-    mode: AtomicU8,
-    end_ms: AtomicU64,
-}
-impl Control {
-    pub fn stop(&self) {
-        let _ = self
-            .0
-            .mode
-            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
-    }
-    pub fn cancel(&self) {
-        self.0.mode.store(2, Ordering::SeqCst);
-    }
-    pub fn stopping(&self) -> bool {
-        self.0.mode.load(Ordering::SeqCst) != 0
-    }
-    pub fn cancelled(&self) -> bool {
-        self.0.mode.load(Ordering::SeqCst) == 2
-    }
-}
-pub use sniptory::media::RecordedGif;
-struct Sample {
-    pixels: RgbaImage,
-    at: Duration,
-}
-
 pub fn start(
     region: RECT,
     root: PathBuf,
     finished: impl FnOnce(Result<Option<RecordedGif>, String>) + Send + 'static,
 ) -> Result<Control> {
-    let width = region.right - region.left;
-    let height = region.bottom - region.top;
-    if width <= 0
-        || height <= 0
-        || width > u16::MAX as i32
-        || height > u16::MAX as i32
-        || (width as u64 * height as u64 * 4) > 64 * 1024 * 1024
-    {
-        bail!("Choose a smaller GIF region (maximum 64 MiB per raw frame).");
-    }
-    let control = Control(Arc::new(Signals {
-        mode: AtomicU8::new(0),
-        end_ms: AtomicU64::new(0),
-    }));
+    let width = u32::try_from(region.right - region.left).unwrap_or(0);
+    let height = u32::try_from(region.bottom - region.top).unwrap_or(0);
+    gif_stream::validate_dimensions(width, height)?;
+    let control = Control::default();
     let worker_control = control.clone();
     std::thread::Builder::new()
         .name("sniptory-gif".into())
         .spawn(move || {
-            let result = run(region, root, &worker_control);
+            let result =
+                gif_stream::record(width, height, root, &worker_control, move |tx, control| {
+                    let mut grabber = RegionGrabber::new(region)?;
+                    unsafe {
+                        let _ = DwmFlush();
+                    }
+                    let started = Instant::now();
+                    let interval = Duration::from_nanos(1_000_000_000 / 12);
+                    let mut next = started;
+                    while !control.stopping() {
+                        let sample = Sample {
+                            at: started.elapsed(),
+                            pixels: grabber.frame()?,
+                        };
+                        match tx.try_send(Ok(sample)) {
+                            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
+                            Err(mpsc::TrySendError::Disconnected(_)) => break,
+                        }
+                        next += interval;
+                        let now = Instant::now();
+                        if next > now {
+                            std::thread::sleep(next - now);
+                        } else {
+                            next = now;
+                        }
+                    }
+                    control.finish_at(started.elapsed());
+                    Ok(())
+                });
             finished(result.map_err(|e| format!("{e:#}")));
         })?;
     Ok(control)
-}
-
-fn run(region: RECT, root: PathBuf, control: &Control) -> Result<Option<RecordedGif>> {
-    let folder = root.join("gifs");
-    fs::create_dir_all(&folder)?;
-    let id = format!(
-        "{}-{}",
-        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
-        std::process::id()
-    );
-    let path = folder.join(format!("{id}.gif"));
-    let temporary = path.with_extension("gif.tmp");
-    let (tx, rx) = mpsc::sync_channel(1);
-    let capture_control = control.clone();
-    let capture = std::thread::Builder::new()
-        .name("sniptory-gif-capture".into())
-        .spawn(move || {
-            let result: Result<()> = (|| {
-                let mut grabber = RegionGrabber::new(region)?;
-                unsafe {
-                    let _ = DwmFlush();
-                }
-                let started = Instant::now();
-                let interval = Duration::from_nanos(1_000_000_000 / 12);
-                let mut next = started;
-                while !capture_control.stopping() {
-                    let at = started.elapsed();
-                    let sample = Sample {
-                        pixels: grabber.frame()?,
-                        at,
-                    };
-                    match tx.try_send(Ok(sample)) {
-                        Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
-                        Err(mpsc::TrySendError::Disconnected(_)) => break,
-                    }
-                    next += interval;
-                    let now = Instant::now();
-                    if next > now {
-                        std::thread::sleep(next - now);
-                    } else {
-                        next = now;
-                    }
-                }
-                capture_control
-                    .0
-                    .end_ms
-                    .store(started.elapsed().as_millis() as u64, Ordering::SeqCst);
-                Ok(())
-            })();
-            if let Err(error) = result {
-                let _ = tx.send(Err(format!("{error:#}")));
-            }
-        })?;
-    let result = encode(&temporary, region, rx, control);
-    if result.is_err() {
-        control.cancel();
-    }
-    if capture.join().is_err() {
-        let _ = fs::remove_file(&temporary);
-        bail!("Recording capture worker stopped unexpectedly");
-    }
-    match result {
-        Ok(Some((preview, duration_ms))) if !control.cancelled() => {
-            fs::rename(&temporary, &path)?;
-            Ok(Some(RecordedGif {
-                path,
-                preview,
-                width: (region.right - region.left) as u32,
-                height: (region.bottom - region.top) as u32,
-                duration_ms,
-            }))
-        }
-        Ok(_) => {
-            let _ = fs::remove_file(&temporary);
-            Ok(None)
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&temporary);
-            Err(error)
-        }
-    }
-}
-
-fn encode(
-    path: &std::path::Path,
-    region: RECT,
-    rx: mpsc::Receiver<Result<Sample, String>>,
-    control: &Control,
-) -> Result<Option<(RgbaImage, u64)>> {
-    let first = match rx.recv() {
-        Ok(Ok(first)) => first,
-        Ok(Err(error)) => bail!(error),
-        Err(_) if control.cancelled() => return Ok(None),
-        Err(_) => bail!("Recording stopped before its first frame."),
-    };
-    let preview = crate::thumbnail::create(&first.pixels);
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    let mut encoder = gif::Encoder::new(
-        BufWriter::new(file),
-        (region.right - region.left) as u16,
-        (region.bottom - region.top) as u16,
-        &[],
-    )?;
-    encoder.set_repeat(gif::Repeat::Infinite)?;
-    let mut pending = first;
-    for incoming in rx {
-        if control.cancelled() {
-            return Ok(None);
-        }
-        let next = incoming.map_err(anyhow::Error::msg)?;
-        write_sample(&mut encoder, &mut pending, next.at)?;
-        pending = next;
-    }
-    if control.cancelled() {
-        return Ok(None);
-    }
-    let duration_ms = control
-        .0
-        .end_ms
-        .load(Ordering::SeqCst)
-        .max(pending.at.as_millis() as u64 + 10);
-    write_sample(
-        &mut encoder,
-        &mut pending,
-        Duration::from_millis(duration_ms),
-    )?;
-    let mut writer = encoder.into_inner()?;
-    writer.flush()?;
-    writer.into_inner()?.sync_all()?;
-    Ok(Some((preview, duration_ms)))
-}
-
-fn write_sample<W: Write>(
-    encoder: &mut gif::Encoder<W>,
-    sample: &mut Sample,
-    end: Duration,
-) -> Result<()> {
-    let mut frame = gif::Frame::from_rgba_speed(
-        sample.pixels.width() as u16,
-        sample.pixels.height() as u16,
-        sample.pixels.as_mut(),
-        10,
-    );
-    frame.dispose = gif::DisposalMethod::Keep;
-    let mut delay = ((end.as_millis() + 5) / 10)
-        .saturating_sub((sample.at.as_millis() + 5) / 10)
-        .max(1);
-    while delay > 0 {
-        frame.delay = delay.min(u16::MAX as u128) as u16;
-        encoder.write_frame(&frame).context("encode GIF frame")?;
-        delay -= frame.delay as u128;
-    }
-    Ok(())
 }
 
 struct RegionGrabber {
@@ -352,60 +180,5 @@ impl Drop for RegionGrabber {
             let _ = DeleteDC(self.memory);
             ReleaseDC(None, self.screen);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn streaming_gif_preserves_frames_and_elapsed_time() -> Result<()> {
-        let path = std::env::temp_dir().join(format!(
-            "sniptory-gif-test-{}.gif",
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        ));
-        let control = Control(Arc::new(Signals {
-            mode: AtomicU8::new(1),
-            end_ms: AtomicU64::new(300),
-        }));
-        let (tx, rx) = mpsc::channel();
-        tx.send(Ok(Sample {
-            pixels: RgbaImage::from_pixel(32, 16, image::Rgba([255, 0, 0, 255])),
-            at: Duration::ZERO,
-        }))?;
-        tx.send(Ok(Sample {
-            pixels: RgbaImage::from_pixel(32, 16, image::Rgba([0, 0, 255, 255])),
-            at: Duration::from_millis(100),
-        }))?;
-        drop(tx);
-        assert_eq!(
-            encode(
-                &path,
-                RECT {
-                    left: 0,
-                    top: 0,
-                    right: 32,
-                    bottom: 16
-                },
-                rx,
-                &control
-            )?
-            .unwrap()
-            .1,
-            300
-        );
-        let mut options = gif::DecodeOptions::new();
-        options.set_color_output(gif::ColorOutput::RGBA);
-        let mut decoder = options.read_info(fs::File::open(&path)?)?;
-        let first = decoder.read_next_frame()?.unwrap();
-        assert_eq!(first.delay, 10);
-        assert_eq!(&first.buffer[..4], &[255, 0, 0, 255]);
-        let next = decoder.read_next_frame()?.unwrap();
-        assert_eq!(next.delay, 20);
-        assert_eq!(&next.buffer[..4], &[0, 0, 255, 255]);
-        assert!(decoder.read_next_frame()?.is_none());
-        drop(decoder);
-        fs::remove_file(path)?;
-        Ok(())
     }
 }

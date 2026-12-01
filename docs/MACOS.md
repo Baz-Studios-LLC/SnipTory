@@ -1,59 +1,105 @@
-# macOS first test build
+# SnipTory for macOS
 
-Download the ZIP matching your Mac from the v017 release:
+The v018 development port keeps SnipTory's existing screenshot → History → paste
+workflow and adds native GIF recording. Windows retains its native capture and
+clipboard backend. This branch is under active validation; the published v017
+Mac release does not include the v018 recording work.
 
-- `SnipTory-v017-macos-arm64.zip`: Apple Silicon (M-series).
-- `SnipTory-v017-macos-x64.zip`: Intel.
+## Build and install
 
-Extract it and move **SnipTory.app** into a writable Applications folder
-(for example `~/Applications`), then open it. macOS 13 or later is required.
+Requires macOS 13+, Xcode command-line tools, stable Rust 1.92+, and the .NET 8 SDK
+for packaging only. No .NET runtime is needed to run SnipTory.
 
-This build is ad-hoc signed, not Developer ID signed or notarized. If macOS blocks
-it, use the app-specific **Open Anyway** control in System Settings → Privacy &
-Security after trying to open it. Do not disable Gatekeeper globally. A successful
-CI build is not confirmation of the app's runtime behavior on your Mac.
+```sh
+cargo test --locked
+cargo build --release --locked
+dotnet tool install vpk --version 1.2.161 --tool-path .tools/vpk
+bash scripts/Package-Mac.sh --skip-build
+```
 
-## Permissions and first checks
+Cargo also compiles `native/macos/CaptureHelper.swift` with Apple's Swift compiler
+and places `sniptory-capture` next to the Rust executable. Both must be present.
+Packaging includes the native helper, updater, icon, and third-party notices.
+The ZIP and update package appear in `dist/v018-macos-arm64/` on Apple Silicon
+or `dist/v018-macos-x64/` on Intel. Unzip and move **SnipTory.app** to a writable
+Applications folder (for example `~/Applications`), then open it.
 
-1. Open SnipTory. Confirm History appears and the menu bar icon remains after X.
-2. Use **Option+Shift+S** or Screenshot from the right-click menu. Allow SnipTory
-   in System Settings → Privacy & Security → Screen Recording (the label may
-   include System Audio on newer macOS). Restart the app if macOS requests it.
-3. Make a small selection. Check its dimensions/proportions, clipboard image,
-   and immediate appearance in History. Escape should cancel selection.
-4. Use **Option+Shift+V** for History and **Option+Shift+F** for a full screenshot
-   of the primary display. Left-click the menu bar icon also opens History.
-5. Focus your chat app, then click a History card. Automatic paste requires
-   SnipTory in Privacy & Security → Accessibility. Otherwise use ⌘V manually.
-   Keep History open and test several attachments in succession.
-6. Test the eye/trash hover actions, deletion confirmation, Clear history,
-   settings persistence, shortcut conflicts, and restart.
+The default build is ad-hoc signed. Set `SNIPTORY_SIGN_IDENTITY` to an existing
+Developer ID identity to use it for signing. Developer ID signing alone is not
+notarization. If macOS blocks this local build, try opening it first, then use
+its app-specific **Open Anyway** option in Privacy & Security. Do not change
+Gatekeeper globally. Ad-hoc signatures may require renewed permissions after
+rebuilding the app.
 
-All image data stays in `~/Library/Application Support/SnipTory` outside the app
-bundle. The update helper and architecture-specific feed are packaged with the
-app; an actual version-to-version update still needs testing. Signing with a
-stable Developer ID is future work, so permission prompts may change between
-these ad-hoc-signed test builds.
+## Capture and History
 
-## Known first-build scope
+- **Option+Shift+S**: drag a screenshot region; Escape cancels. The desktop is
+  captured before the selector appears, so selection guides never enter output.
+- **Option+Shift+F**: capture the full desktop. Displays are composited at the
+  highest connected backing scale, preserving their relative layout. A canvas
+  larger than 512 MiB is rejected rather than exhausting memory.
+- **Option+Shift+G**: select a GIF region. Stop saves; Cancel discards. Repeating
+  the shortcut stops the active recording. A region can be selected on any
+  connected display; each selection stays within its starting display.
+- **Option+Shift+V**: open History. Clicking a card copies it, and optionally
+  restores the last external app and requests ⌘V. Eye opens the original file;
+  trash and Clear history ask for confirmation.
 
-- Screenshot selection uses the native macOS selector. The custom blue/red
-  selection overlay is not ported yet.
-- Full screenshot currently captures the primary display.
-- New GIF recording is not available on macOS yet. The action/shortcut is hidden;
-  GIF preview and file clipboard support remain available for existing entries.
-- Paste-back depends on destination focus and Accessibility permission. The app
-  does not claim the destination accepted an attachment merely because a
-  keystroke was sent.
-- The menu bar context menu uses native macOS styling.
+ScreenCaptureKit captures at native backing resolution. GIF capture requests
+12 FPS, includes the cursor, and excludes SnipTory's recording controls and
+History window. No audio is recorded. The encoder is shared with Windows:
+one waiting raw frame, streaming output, elapsed-time preservation when frames
+are dropped, and a 64 MiB limit per raw frame. ScreenCaptureKit has a separate
+three-frame queue. A static display can produce fewer frames without shortening
+the animation. There is no recording duration limit.
 
-Please start with capture, History, and clipboard testing. These are the first
-on-device checks after compiling on actual Mac CI runners.
+PNG clipboard contents use native image data. GIFs use a native file URL;
+destination applications must support animated file attachments. SnipTory does
+not flatten GIFs to a still image. Hover playback remains a bounded background
+operation using the shared preview code.
+
+## Permissions and storage
+
+Allow **SnipTory** in System Settings → Privacy & Security → Screen Recording
+(the label may mention System Audio). Restart if macOS requests it. Automatic
+paste additionally needs **Accessibility** permission for SnipTory. Without it,
+the capture stays on the clipboard for manual ⌘V. A sent paste keystroke does not
+prove the destination accepted an attachment.
+
+History and preferences live in `~/Library/Application Support/SnipTory`, outside
+the app bundle. Changing the save location affects new captures only. Unavailable
+locations report an error instead of silently redirecting captures. Launch at
+login uses the app's per-user LaunchAgent and is opt-in from Options.
+
+Updates use the existing architecture-specific Velopack feeds. Checks and downloads
+run off the UI thread; installation requires the user's Update action. Pending
+capture saves finish before exit. Restart/update is blocked during selection;
+quitting or restarting during GIF recording first stops and saves it.
+
+## Validation and development
+
+Use a separate library for destructive UI tests:
+
+```sh
+open -n /absolute/path/SnipTory.app --args --data-dir /absolute/path/test-data
+```
+
+The data override is preserved on ordinary restart. Do not test startup registration
+or in-app updates against the production library unintentionally. The updater's
+bundle replacement can be tested against an isolated installed copy without launch.
+
+Automated native recording test (requires a real desktop and Screen Recording
+permission; briefly displays recording controls and captures a small region):
+
+```sh
+cargo test --locked --bin sniptory native_recording_survives_history_reopen -- --ignored --nocapture
+```
+
+See [Mac validation status](MACOS-VALIDATION.md) for evidence and outstanding checks.
 
 ## Release maintenance
 
-The Package and release workflow builds Windows and both Mac architectures, then
-publishes their assets and update feeds together. Do not publish a latest release
-containing only Windows assets: Mac clients also use the latest release's feed
-directory. Increment VERSION and add release notes before running that workflow;
-published version tags and binaries must not be replaced.
+Build Windows and both Mac architectures before publishing. The existing release
+workflow publishes all platform assets/feeds together. Never replace a published
+version's artifacts or publish a latest release containing only Windows assets;
+Mac clients use the latest release feed directory too.

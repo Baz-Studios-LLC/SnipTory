@@ -41,6 +41,7 @@ portable = folder / f"SnipTory-{tag}-macos-{arch}.zip"
 with zipfile.ZipFile(portable) as archive:
     names = archive.namelist()
     assert any(name.endswith("Contents/MacOS/sniptory") for name in names), "Missing executable"
+    assert any(name.endswith("Contents/MacOS/sniptory-capture") for name in names), "Missing native capture helper"
     assert any(name.endswith("Contents/MacOS/UpdateMac") for name in names), "Missing update helper"
 checksums = []
 for path in sorted(folder.iterdir()):

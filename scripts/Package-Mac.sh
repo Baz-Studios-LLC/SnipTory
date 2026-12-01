@@ -12,6 +12,7 @@ if [ "${1:-}" != '--skip-build' ]; then cargo build --release --locked; fi
 app="$stage/SnipTory.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$output" "$stage/AppIcon.iconset"
 cp target/release/sniptory "$app/Contents/MacOS/sniptory"
+cp target/release/sniptory-capture "$app/Contents/MacOS/sniptory-capture"
 cp LICENSE licenses/Slint-Royalty-Free.md "$app/Contents/Resources/"
 python3 scripts/Generate-Notices.py "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
 for size in 16 32 128 256 512; do
@@ -41,7 +42,9 @@ cat > "$app/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 plutil -lint "$app/Contents/Info.plist"
+# Sign nested native code before Velopack signs the outer bundle.
+codesign --force --sign "${SNIPTORY_SIGN_IDENTITY:--}" "$app/Contents/MacOS/sniptory-capture"
 # Ad-hoc signing is for this test build only; Developer ID/notarization require
 # the owner's signing credentials. No Gatekeeper settings are altered.
-.tools/vpk/vpk pack --packId BazStudios.SnipTory --packVersion "$metadata" --packDir "$app" --mainExe sniptory --packTitle SnipTory --packAuthors 'Baz Studios LLC' --channel "osx-$arch" --runtime "osx-$arch" --noInst --signAppIdentity - --releaseNotes "release-notes/$tag.md" --outputDir "$output"
+.tools/vpk/vpk pack --packId BazStudios.SnipTory --packVersion "$metadata" --packDir "$app" --mainExe sniptory --packTitle SnipTory --packAuthors 'Baz Studios LLC' --channel "osx-$arch" --runtime "osx-$arch" --noInst --signAppIdentity "${SNIPTORY_SIGN_IDENTITY:--}" --releaseNotes "release-notes/$tag.md" --outputDir "$output"
 python3 scripts/Normalize-Mac-Release.py "$output" "$tag" "$arch"

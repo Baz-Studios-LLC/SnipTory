@@ -41,10 +41,11 @@ pub enum Command {
     StopRecording,
     CancelRecording,
     RecordingFinished(Result<Option<crate::recording::RecordedGif>, String>),
-    CopyGif(std::path::PathBuf, bool),
+    CopyGif(std::path::PathBuf, bool, Option<isize>),
+    SelectCapture(std::path::PathBuf),
     Exit,
     History,
-    CopyPaste(image::RgbaImage),
+    CopyPaste(image::RgbaImage, isize),
     Notify(String),
     ApplyUpdate(velopack::UpdateManager, velopack::VelopackAsset),
     UpdateFailed,
@@ -799,7 +800,7 @@ fn request_exit() {
     }
 }
 
-fn copy_gif(path: std::path::PathBuf, paste: bool) {
+fn copy_gif(path: std::path::PathBuf, paste: bool, selected_target: Option<isize>) {
     let (owner, target, ui, automatic) = STATE.with(|s| {
         let s = s.borrow();
         let s = s.as_ref().unwrap();
@@ -816,7 +817,11 @@ fn copy_gif(path: std::path::PathBuf, paste: bool) {
     }
     ui_status("GIF file copied · animation depends on the destination");
     if paste && automatic {
-        restore_paste_target(owner.0 as isize, target.0 as isize, ui);
+        restore_paste_target(
+            owner.0 as isize,
+            selected_target.unwrap_or(target.0 as isize),
+            ui,
+        );
     }
 }
 
@@ -875,14 +880,14 @@ fn end_selection(commit: bool) {
     }
 }
 
-fn copy_paste(pixels: image::RgbaImage) {
+fn copy_paste(pixels: image::RgbaImage, selected_target: isize) {
     if restarting() {
         return;
     }
-    let (owner, target, ui) = STATE.with(|s| {
+    let (owner, ui) = STATE.with(|s| {
         let s = s.borrow();
         let s = s.as_ref().unwrap();
-        (s.owner, s.target, s.ui.clone())
+        (s.owner, s.ui.clone())
     });
     if let Err(error) = clipboard::copy(owner, &pixels) {
         notify(&format!("{error:#}"));
@@ -903,8 +908,7 @@ fn copy_paste(pixels: image::RgbaImage) {
         ui_status("Copied to clipboard");
         return;
     }
-    let target_raw = target.0 as isize;
-    restore_paste_target(owner_raw, target_raw, ui);
+    restore_paste_target(owner_raw, selected_target, ui);
 }
 
 fn restore_paste_target(owner_raw: isize, target_raw: isize, ui: slint::Weak<HistoryWindow>) {
@@ -1012,10 +1016,22 @@ unsafe extern "system" fn procedure(
                             let _ = reply
                                 .send(configure_shortcuts(shortcuts).map_err(|e| format!("{e:#}")));
                         }
-                        Some(Command::CopyGif(path, paste)) => copy_gif(path, paste),
+                        Some(Command::SelectCapture(path)) => {
+                            remember_target();
+                            STATE.with(|state| {
+                                if let Some(state) = state.borrow().as_ref() {
+                                    let _ = state
+                                        .store
+                                        .send(StoreCommand::Paste(path, state.target.0 as isize));
+                                }
+                            });
+                        }
+                        Some(Command::CopyGif(path, paste, target)) => {
+                            copy_gif(path, paste, target)
+                        }
                         Some(Command::Exit) => request_exit(),
                         Some(Command::History) => show_history(),
-                        Some(Command::CopyPaste(pixels)) => copy_paste(pixels),
+                        Some(Command::CopyPaste(pixels, target)) => copy_paste(pixels, target),
                         Some(Command::Notify(text)) => notify(&text),
                         Some(Command::ApplyUpdate(manager, asset)) => {
                             if recording_busy() {

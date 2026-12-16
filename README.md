@@ -22,14 +22,14 @@ Open the release's **Assets** section and choose the file for your computer:
 
 | Platform | Download | Setup and status |
 | --- | --- | --- |
-| Windows | `SnipTory-v017-Setup.exe` | Established Windows build. Run the installer. |
-| macOS — Apple Silicon (M-series) | `SnipTory-v017-macos-arm64.zip` | Test build. Extract and move SnipTory.app to Applications. [Mac setup and permissions](docs/MACOS.md). |
-| macOS — Intel | `SnipTory-v017-macos-x64.zip` | Test build. [Mac setup and permissions](docs/MACOS.md). |
-| Linux — x86-64 | `SnipTory-v017-linux-x64.AppImage` | First Linux build, targeting Bazzite GNOME / Wayland. [Linux setup and limitations](docs/LINUX.md). |
+| Windows | `SnipTory-v018-Setup.exe` | Established Windows build. Run the installer. |
+| macOS — Apple Silicon (M-series) | `SnipTory-v018-macos-arm64.zip` | Test build. Extract and move SnipTory.app to Applications. [Mac setup and permissions](docs/MACOS.md). |
+| macOS — Intel | `SnipTory-v018-macos-x64.zip` | Test build. [Mac setup and permissions](docs/MACOS.md). |
+| Linux — x86-64 | `SnipTory-v018-linux-x64.AppImage` | First Linux build, targeting Bazzite GNOME / Wayland. [Linux setup and limitations](docs/LINUX.md). |
 
-The filenames above are for v017; choose the corresponding files on the latest release page if a newer version is available. The `.nupkg` files are update packages, not the downloads for a first installation.
+The filenames above are for v018; choose the corresponding files on the latest release page if a newer version is available. The `.nupkg` files are update packages, not the downloads for a first installation.
 
-Mac builds require macOS 13 or later and are ad-hoc signed, not notarized. See the Mac guide for opening the app and granting screenshot and paste permissions. Mac update installation has a reported issue that v017 does not claim to fix. Linux does not yet support automatic paste or GIF recording.
+Mac builds require macOS 13 or later and are ad-hoc signed, not notarized. See the Mac guide for opening the app and granting screenshot and paste permissions. Mac update installation has a reported issue that v018 does not claim to fix. Linux does not yet support automatic paste or GIF recording.
 
 ## Quick start
 
@@ -144,7 +144,7 @@ dotnet tool install vpk --version 1.2.161 --tool-path .tools/vpk
 ./scripts/Package.ps1
 ```
 
-This builds the release executable, generates third-party notices, and packages the installer, portable ZIP, full update package, feed, and SHA-256 checksums under `dist/v017/`. Only the staged application files are packaged; captures and development files are excluded. Package and release filenames are normalized to the public integer release sequence, and the update feed is rewritten to match.
+This builds the release executable, generates third-party notices, and packages the installer, portable ZIP, full update package, feed, and SHA-256 checksums under `dist/v018/`. Only the staged application files are packaged; captures and development files are excluded. Package and release filenames are normalized to the public integer release sequence, and the update feed is rewritten to match.
 
 For the next release, advance `VERSION`, update Cargo's tool-required version metadata to match its integer value, and add the corresponding file under `release-notes/`. Commit, then run the **Package and release** GitHub Actions workflow. Publish a new release rather than replacing binaries under an existing tag.
 
@@ -157,3 +157,5 @@ SnipTory's source is **MIT**, copyright Baz Studios LLC. Dependencies retain the
 Choose **Options → Save location → Change…** to save new captures in a different folder. Screenshots and GIFs use separate subfolders. Existing captures stay in place and remain in History. **Use default** restores the original save location. The history database and thumbnails stay in the app data folder. A disconnected or unwritable destination reports an error instead of saving elsewhere.
 
 Linux x86-64 (Bazzite GNOME / Wayland): download the **AppImage**, then follow [Linux setup](docs/LINUX.md). Screenshot capture and clipboard copying use the desktop portal and Wayland. GIF recording and automatic paste are not yet available on Linux.
+
+On Windows, focus an open File Explorer folder and click a capture in History to save an original PNG or GIF copy directly into that folder. History stays open for multiple captures. Repeated clicks create numbered copies, preserving existing files. Open a regular filesystem folder; Home, search results and other virtual views cannot be used as save destinations. Other apps retain the normal copy/paste behavior.

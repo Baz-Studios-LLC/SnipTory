@@ -1,9 +1,9 @@
 # macOS first test build
 
-Download the ZIP matching your Mac from the v017 release:
+Download the ZIP matching your Mac from the v018 release:
 
-- `SnipTory-v017-macos-arm64.zip`: Apple Silicon (M-series).
-- `SnipTory-v017-macos-x64.zip`: Intel.
+- `SnipTory-v018-macos-arm64.zip`: Apple Silicon (M-series).
+- `SnipTory-v018-macos-x64.zip`: Intel.
 
 Extract it and move **SnipTory.app** into a writable Applications folder
 (for example `~/Applications`), then open it. macOS 13 or later is required.

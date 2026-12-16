@@ -1,5 +1,6 @@
 mod capture;
 mod clipboard;
+mod explorer;
 mod native;
 mod preview;
 mod recording;
@@ -23,7 +24,7 @@ pub enum StoreCommand {
     Load(usize),
     Delete(String),
     ClearHistory,
-    Paste(PathBuf),
+    Paste(PathBuf, isize),
     ApplyUpdate(velopack::UpdateManager, velopack::VelopackAsset),
     Settings(settings::Settings),
     CaptureFolder(Option<PathBuf>),
@@ -135,7 +136,7 @@ fn run() -> Result<()> {
                         }
                         StoreCommand::SaveGif(recording) => {
                             history.save_gif(&recording)?;
-                            worker_bridge.send(native::Command::CopyGif(recording.path, false));
+                            worker_bridge.send(native::Command::CopyGif(recording.path, false, None));
                             status(&worker_ui, "GIF saved to History");
                             let _ = worker_store.send(StoreCommand::Load(60));
                         }
@@ -190,15 +191,27 @@ fn run() -> Result<()> {
                                 );
                             }
                         }
-                        StoreCommand::Paste(path) => {
+                        StoreCommand::Paste(path, target) => {
+                            if let Some(folder) = explorer::target_folder(target)? {
+                                let saved = explorer::save_copy(&path, &folder)?;
+                                status(
+                                    &worker_ui,
+                                    format!(
+                                        "Saved {} to {}",
+                                        saved.file_name().unwrap_or_default().to_string_lossy(),
+                                        folder.display()
+                                    ),
+                                );
+                                return Ok(());
+                            }
                             if path
                                 .extension()
                                 .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"))
                             {
-                                worker_bridge.send(native::Command::CopyGif(path, true));
+                                worker_bridge.send(native::Command::CopyGif(path, true, Some(target)));
                             } else {
                                 let pixels = image::open(path)?.to_rgba8();
-                                worker_bridge.send(native::Command::CopyPaste(pixels));
+                                worker_bridge.send(native::Command::CopyPaste(pixels, target));
                             }
                         }
                         StoreCommand::Exit => {
@@ -537,14 +550,14 @@ fn run() -> Result<()> {
         }
     });
     let w = ui.as_weak();
-    let tx = store_tx.clone();
+    let b = bridge.clone();
     ui.on_paste(move |index| {
         if let Some(entry) = entries.borrow().get(index as usize) {
             if let Some(ui) = w.upgrade() {
                 ui.set_selected(index);
                 ui.set_status("Preparing image…".into());
             }
-            let _ = tx.send(StoreCommand::Paste(entry.path.clone()));
+            b.send(native::Command::SelectCapture(entry.path.clone()));
         }
     });
     let page_limit = Rc::new(RefCell::new(60usize));

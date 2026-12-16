@@ -1,12 +1,12 @@
 # Bazzite GNOME / Wayland (x86-64)
 
-Download `SnipTory-v017-linux-x64.AppImage` from the v017 release. Keep it in a user-writable folder such as `~/Applications` for in-app updates.
+Download `SnipTory-v018-linux-x64.AppImage` from the v018 release. Keep it in a user-writable folder such as `~/Applications` for in-app updates.
 
 ```sh
 mkdir -p ~/Applications
-mv ~/Downloads/SnipTory-v017-linux-x64.AppImage ~/Applications/
-chmod +x ~/Applications/SnipTory-v017-linux-x64.AppImage
-APPIMAGE_EXTRACT_AND_RUN=1 ~/Applications/SnipTory-v017-linux-x64.AppImage
+mv ~/Downloads/SnipTory-v018-linux-x64.AppImage ~/Applications/
+chmod +x ~/Applications/SnipTory-v018-linux-x64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ~/Applications/SnipTory-v018-linux-x64.AppImage
 ```
 
 The extraction mode works without installing FUSE or changing Bazzite's immutable system. The app adds a GNOME launcher on first run. Keep the AppImage at that path; the launcher and optional sign-in entry reference it. Subsequent updates replace this file internally.
